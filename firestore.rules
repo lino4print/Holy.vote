@@ -1,0 +1,217 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Primitive Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEventCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isValidSubId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-zA-Z0-9\\-]+$');
+    }
+
+    function isValidVoterId(id) {
+      return id is string && id.size() >= 8 && id.size() <= 64 && id.matches('^[a-zA-Z0-9\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isEventOwner(eventId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/events/$(eventId)) &&
+        get(/databases/$(database)/documents/events/$(eventId)).data.ownerId == request.auth.uid;
+    }
+
+    // Entity Validation Blueprints
+    function isValidEvent(data, eventId) {
+      return data.keys().hasAll([
+          'code', 'title', 'description', 'ownerId', 'status', 'activeQuestionId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code', 'title', 'description', 'ownerId', 'status', 'activeQuestionId', 'timerSeconds', 'votingOpenedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidEventCode(data.code) &&
+        data.code == eventId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.description is string && data.description.size() <= 300 &&
+        isValidId(data.ownerId) &&
+        data.status in ['waiting', 'open', 'closed'] &&
+        data.activeQuestionId is string && data.activeQuestionId.size() <= 64 &&
+        data.activeQuestionId.matches('^[a-zA-Z0-9\\-]*$') &&
+        (!('timerSeconds' in data) || (data.timerSeconds is int && data.timerSeconds >= 0 && data.timerSeconds <= 3600)) &&
+        (!('votingOpenedAt' in data) || data.votingOpenedAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidQuestion(data, eventId) {
+      return data.keys().hasAll([
+          'eventId', 'ownerId', 'text', 'order', 'optionIds', 'optionLabels', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'eventId', 'ownerId', 'text', 'order', 'optionIds', 'optionLabels', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidEventCode(data.eventId) &&
+        data.eventId == eventId &&
+        isValidId(data.ownerId) &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 300 &&
+        data.order is int && data.order >= 0 && data.order <= 1000 &&
+        data.optionIds is list && data.optionIds.size() >= 2 && data.optionIds.size() <= 12 &&
+        isValidSubId(data.optionIds[0]) &&
+        isValidSubId(data.optionIds[1]) &&
+        data.optionLabels is list && data.optionLabels.size() == data.optionIds.size() &&
+        data.optionLabels[0] is string && data.optionLabels[0].size() >= 1 && data.optionLabels[0].size() <= 200 &&
+        data.optionLabels[1] is string && data.optionLabels[1].size() >= 1 && data.optionLabels[1].size() <= 200 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVote(data, eventId, voteId) {
+      return data.keys().hasAll([
+          'eventId', 'questionId', 'optionId', 'voterId', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'eventId', 'questionId', 'optionId', 'voterId', 'createdAt'
+        ]) &&
+        isValidEventCode(data.eventId) &&
+        data.eventId == eventId &&
+        isValidSubId(data.questionId) &&
+        isValidSubId(data.optionId) &&
+        isValidVoterId(data.voterId) &&
+        voteId == data.questionId + '_' + data.voterId &&
+        data.createdAt is timestamp;
+    }
+
+    // Connectivity check document (read-only)
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Events collection (keyed by 6-character uppercase room code)
+    match /events/{eventId} {
+      // Anyone knowing the exact 6-char room code can view the event; no PII is stored here
+      allow get: if isValidEventCode(eventId);
+
+      // Organizers can only list events they own
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+
+      // Only verified signed-in organizers can create an event owned by themselves
+      allow create: if isVerifiedUser() &&
+        isValidEventCode(eventId) &&
+        isValidEvent(incoming(), eventId) &&
+        'timerSeconds' in incoming() &&
+        'votingOpenedAt' in incoming() &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().votingOpenedAt == request.time &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      // Only the event owner can update event metadata, status, timer, or activeQuestionId
+      allow update: if isVerifiedUser() &&
+        isValidEventCode(eventId) &&
+        isValidEvent(incoming(), eventId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().code == existing().code &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'votingOpenedAt', 'updatedAt']) && incoming().votingOpenedAt == request.time) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'votingOpenedAt', 'timerSeconds', 'updatedAt']) && incoming().votingOpenedAt == request.time) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['timerSeconds', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['activeQuestionId', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeQuestionId', 'updatedAt'])
+        );
+
+      // Only the event owner can delete the event
+      allow delete: if isVerifiedUser() &&
+        isValidEventCode(eventId) &&
+        existing().ownerId == request.auth.uid;
+
+      // Questions subcollection
+      match /questions/{questionId} {
+        allow get: if isValidEventCode(eventId) && isValidSubId(questionId);
+        allow list: if isValidEventCode(eventId) && resource.data.eventId == eventId;
+
+        allow create: if isVerifiedUser() &&
+          isValidEventCode(eventId) &&
+          isValidSubId(questionId) &&
+          isValidQuestion(incoming(), eventId) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isEventOwner(eventId);
+
+        allow update: if isVerifiedUser() &&
+          isValidEventCode(eventId) &&
+          isValidSubId(questionId) &&
+          isValidQuestion(incoming(), eventId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().eventId == existing().eventId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isEventOwner(eventId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['text', 'order', 'optionIds', 'optionLabels', 'updatedAt']);
+
+        allow delete: if isVerifiedUser() &&
+          isValidEventCode(eventId) &&
+          isValidSubId(questionId) &&
+          existing().ownerId == request.auth.uid &&
+          isEventOwner(eventId);
+      }
+
+      // Votes subcollection
+      match /votes/{voteId} {
+        allow get: if isValidEventCode(eventId) && isValidId(voteId);
+        allow list: if isValidEventCode(eventId) && resource.data.eventId == eventId;
+
+        // Public audience participants can cast a single create-only vote when voting is open
+        allow create: if isValidEventCode(eventId) &&
+          isValidId(voteId) &&
+          isValidVote(incoming(), eventId, voteId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/events/$(eventId)) &&
+          get(/databases/$(database)/documents/events/$(eventId)).data.status == 'open' &&
+          get(/databases/$(database)/documents/events/$(eventId)).data.activeQuestionId == incoming().questionId &&
+          exists(/databases/$(database)/documents/events/$(eventId)/questions/$(incoming().questionId)) &&
+          incoming().optionId in get(/databases/$(database)/documents/events/$(eventId)/questions/$(incoming().questionId)).data.optionIds;
+
+        // Visitors and organizers cannot mutate existing votes
+        allow update: if false;
+
+        // Only the event owner can delete votes (for resetting votes or deleting an event)
+        allow delete: if isVerifiedUser() &&
+          isValidEventCode(eventId) &&
+          isValidId(voteId) &&
+          isEventOwner(eventId);
+      }
+    }
+  }
+}

@@ -1,0 +1,200 @@
+{
+  "entities": {
+    "Event": {
+      "title": "Event",
+      "description": "A live audience voting event owned by an authenticated organizer.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Unique 6-character uppercase alphanumeric room code.",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the live voting event.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional subtitle or description for the event.",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the organizer who owns this event.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Current voting status mode.",
+          "enum": ["waiting", "open", "closed"]
+        },
+        "activeQuestionId": {
+          "type": "string",
+          "description": "ID of the currently active question displayed to the audience, or empty string if none.",
+          "minLength": 0,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9\\-]*$"
+        },
+        "timerSeconds": {
+          "type": "integer",
+          "description": "Preset countdown duration in seconds when voting is opened (default 120)."
+        },
+        "votingOpenedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when voting was most recently opened."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the event was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the event was last updated."
+        }
+      },
+      "required": [
+        "code",
+        "title",
+        "description",
+        "ownerId",
+        "status",
+        "activeQuestionId",
+        "timerSeconds",
+        "votingOpenedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Question": {
+      "title": "Question",
+      "description": "A voting question belonging to an event, with flexible options.",
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "description": "Parent event room code.",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the parent event owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "text": {
+          "type": "string",
+          "description": "Question prompt shown to the audience.",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "order": {
+          "type": "integer",
+          "description": "Zero-based display order of the question."
+        },
+        "optionIds": {
+          "type": "array",
+          "description": "Ordered list of unique option IDs (2 to 12 choices)."
+        },
+        "optionLabels": {
+          "type": "array",
+          "description": "Ordered list of option labels matching optionIds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the question was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the question was last updated."
+        }
+      },
+      "required": [
+        "eventId",
+        "ownerId",
+        "text",
+        "order",
+        "optionIds",
+        "optionLabels",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Vote": {
+      "title": "Vote",
+      "description": "An individual participant vote for a specific question in an event.",
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "description": "Parent event room code.",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "questionId": {
+          "type": "string",
+          "description": "ID of the question being voted on.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9\\-]+$"
+        },
+        "optionId": {
+          "type": "string",
+          "description": "ID of the selected option.",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9\\-]+$"
+        },
+        "voterId": {
+          "type": "string",
+          "description": "Persistent client-side anonymous voter identifier.",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the vote was cast."
+        }
+      },
+      "required": [
+        "eventId",
+        "questionId",
+        "optionId",
+        "voterId",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/Event" },
+      "description": "Live voting events keyed by their 6-character room code."
+    },
+    "/events/{eventId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/Question" },
+      "description": "Questions and choices belonging to an event."
+    },
+    "/events/{eventId}/votes/{voteId}": {
+      "schema": { "$ref": "#/entities/Vote" },
+      "description": "Individual audience votes keyed by questionId_voterId."
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "HOLY-vote",
+  "description": "منصة تصويت مباشر للفعاليات والمؤتمرات بواجهة عربية وإنجليزية عصرية مع نتائج لحظية وشاشات عرض احترافية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
